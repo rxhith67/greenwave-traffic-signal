@@ -72,10 +72,18 @@ COMMON = dict(
     volumes={"/ckpts": volume},
 )
 
-# A100 for real training runs. SUMO stepping is CPU-bound, so the GPU only
-# earns its cost when 16 vec envs keep it fed and the batch/network are large.
-# If nvidia-smi shows <20% utilisation, switch gpu to "L4" or drop it entirely.
-GPU_CONFIG = dict(gpu="A100", cpu=16.0, memory=32768, timeout=6 * 60 * 60, **COMMON)
+# Measured on this project: a 16-env PPO run on the A100 showed 0% GPU
+# utilization across five nvidia-smi samples (only ~583MiB used for the CUDA
+# context, ~70W idle draw) -- SUMO's rollout collection is entirely CPU-bound
+# for a single-intersection network, and 16 subprocess envs plus the main
+# process were already contending for the 16 allocated CPUs before the GPU
+# ever got fed. Per the plan's own decision rule, training now runs CPU-only
+# with more cores instead of paying for an idle A100. Re-enable
+# gpu="A100"/"L4" here (and device="cuda" in the run config) only if a much
+# larger network/policy ever makes the GPU the actual bottleneck --
+# modal_app.py::diagnose_vecenv plus `nvidia-smi` inside the container (via
+# `modal container exec <id> -- nvidia-smi ...`) is how to check.
+GPU_CONFIG = dict(cpu=20.0, memory=32768, timeout=6 * 60 * 60, **COMMON)
 CPU_CONFIG = dict(cpu=8.0, memory=16384, timeout=60 * 60, **COMMON)
 
 
