@@ -247,15 +247,27 @@ def evaluate_remote(config_path: str, model_path: str = "",
 @app.local_entrypoint()
 def sweep(config: str = "configs/ppo_sydney.json", seeds: str = "0,1,2",
           timesteps: int = 0, debug: bool = False):
-    """Launch one training job per seed, all in parallel."""
+    """Launch one training job per seed, all in parallel.
+
+    Uses .spawn() (fire-and-forget) rather than .starmap(), which blocks the
+    local process until every call returns -- for a 1M-timestep run that's
+    hours, and killing the local process (a bash timeout, a closed terminal)
+    cancels every in-flight call even under `modal run --detach`, since
+    starmap's result iteration is what's keeping those calls alive. spawn()
+    hands the call to Modal and returns immediately; the local process can
+    die the instant this prints without affecting the remote runs.
+    """
     seed_list = [int(s) for s in seeds.split(",")]
     fn = train_debug if debug else train_remote
     overrides = [
         {"seed": s, **({"total_timesteps": timesteps} if timesteps else {})}
         for s in seed_list
     ]
-    args = [(config, json.dumps(o)) for o in overrides]
-    print(f"launching {len(args)} runs of {config} on "
-          f"{'CPU (debug)' if debug else 'A100'}: seeds {seed_list}", flush=True)
-    for result in fn.starmap(args):
-        print(json.dumps(result, indent=2), flush=True)
+    print(f"launching {len(overrides)} runs of {config} on "
+          f"{'CPU debug' if debug else 'CPU'}: seeds {seed_list}", flush=True)
+    for o in overrides:
+        call = fn.spawn(config, json.dumps(o))
+        print(f"seed {o['seed']}: spawned call_id={call.object_id}", flush=True)
+    print("All calls spawned and detached. Check progress with "
+          "`modal app list` / `modal app logs <app-id>` -- this local "
+          "process exiting now does not affect them.", flush=True)
