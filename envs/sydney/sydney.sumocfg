@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+George Street / Broadway, Ultimo, Sydney NSW.
+Imported from OpenStreetMap via Overpass API + netconvert. Default route
+selection is the peak-hour demand; swap route-files to offpeak.rou.xml or
+random.rou.xml for the other scenarios (see envs/sydney/README.md).
+
+    sumo-gui -c sydney.sumocfg
+-->
+<configuration>
+    <input>
+        <net-file value="sydney.net.xml"/>
+        <route-files value="peak.rou.xml"/>
+    </input>
+    <time>
+        <begin value="0"/>
+        <end value="20000"/>
+    </time>
+    <processing>
+        <time-to-teleport value="300"/>
+    </processing>
+</configuration>

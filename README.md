@@ -31,7 +31,10 @@ modal secret create greenwave-secrets \
 ```
 
 Install SUMO locally too — you need `sumo-gui` for map cleanup (Phase 3) and
-the before/after demo video (Phase 5). The Windows installer sets `SUMO_HOME`.
+the before/after demo video (Phase 5). The Windows installer sets `SUMO_HOME`
+automatically; alternatively `pip install eclipse-sumo==1.27.1` ships the
+binaries without an installer — set `SUMO_HOME` to that package's directory
+yourself (`python -c "import sumo,os;print(os.path.dirname(sumo.__file__))"`).
 
 ## Workflow
 
@@ -80,7 +83,7 @@ back to exact code, network files and hyperparameters.
 
 - [x] Phase 1 — repo, secrets, skeleton
 - [x] Phase 2 — Modal image smoke test + resumable sanity run
-- [ ] Phase 3 — Sydney intersection imported and validated in sumo-gui
-- [ ] Phase 4 — baselines logged, DQN/PPO beat fixed-time across 3 seeds
+- [x] Phase 3 — Sydney intersection (George St / Broadway) imported, validated
+- [~] Phase 4 — baselines logged locally (fixed-time, max-pressure); DQN/PPO training not yet run
 - [ ] Phase 5 — robustness eval, before/after video, dashboard
 - [ ] Phase 6 — corridor stretch goal
