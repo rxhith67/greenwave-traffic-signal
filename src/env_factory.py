@@ -84,8 +84,12 @@ def make_vec_env(cfg: RunConfig, log_dir: str | Path):
     """Vectorized envs -- this is what keeps the A100 fed on Modal.
 
     libsumo (LIBSUMO_AS_TRACI=1) is ~8x faster but is a single global
-    connection per process, so SubprocVecEnv (separate processes) is required
-    for n_envs > 1. Never use DummyVecEnv with libsumo.
+    connection per process, so SubprocVecEnv (separate processes) would be
+    required for n_envs > 1 -- never use DummyVecEnv with libsumo. NOTE: the
+    Modal image currently leaves LIBSUMO_AS_TRACI unset because libsumo hangs
+    (not crashes) inside that container for reasons not yet root-caused; see
+    modal_app.py for the diagnostic that isolated this. Plain TraCI is used
+    there instead and is confirmed reliable.
     """
     from stable_baselines3.common.monitor import Monitor
     from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv

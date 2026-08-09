@@ -22,18 +22,39 @@ import modal
 
 LOCAL_ROOT = Path(__file__).parent
 
+_SUMO_HOME = "/usr/local/lib/python3.11/site-packages/sumo"
+
 image = (
     modal.Image.debian_slim(python_version="3.11")
-    # SUMO from Debian, plus the python tools libsumo/traci live in.
-    .apt_install("sumo", "sumo-tools", "sumo-doc", "git")
+    # libsumo's compiled extension is linked against X11/GL libs even though
+    # we only ever run headless -- these are just the runtime .so files, no
+    # display needed.
+    .apt_install(
+        "libxext6", "libxrender1", "libxcursor1", "libxinerama1", "libxi6",
+        "libxrandr2", "libsm6", "libice6", "libfontconfig1", "libgl1", "libglu1-mesa",
+    )
     .pip_install_from_requirements(str(LOCAL_ROOT / "requirements.txt"))
     .env({
-        "SUMO_HOME": "/usr/share/sumo",
-        # libsumo is ~8x faster than TraCI; safe because SubprocVecEnv gives
-        # every env its own process.
-        "LIBSUMO_AS_TRACI": "1",
+        # SUMO comes from the eclipse-sumo/libsumo pip wheels above, NOT apt.
+        # Debian's apt sumo package trails PyPI by several major versions and
+        # its network-file parser rejects vClasses (container, cable_car, ...)
+        # that netconvert 1.27.1 writes -- mixing the two silently breaks
+        # (crashes under plain TraCI, hangs under libsumo). One version,
+        # from one source, everywhere: local dev, netconvert, and this image
+        # all pin eclipse-sumo/libsumo==1.27.1.
+        "SUMO_HOME": _SUMO_HOME,
+        # libsumo hangs (not crashes -- hangs) inside this container even
+        # with matching SUMO versions and X11 runtime libs present; root
+        # cause not yet identified (isolated via modal_app.py::diagnose_vecenv).
+        # Plain TraCI, confirmed reliable and fast, is used instead --
+        # SubprocVecEnv already puts each env in its own process, so most of
+        # libsumo's parallelism benefit is unneeded here anyway. Revisit if
+        # single-process throughput ever becomes the bottleneck.
         "PYTHONUNBUFFERED": "1",
     })
+    # Symlink onto the default PATH -- Image.env() values are shlex-quoted,
+    # so "$PATH:..." tricks don't expand and would break PATH entirely.
+    .run_commands(f"ln -sf {_SUMO_HOME}/bin/* /usr/local/bin/")
     # Ship our code into the image. Configs and envs/ (the SUMO network files)
     # must travel with it -- a model is meaningless without its network.
     .add_local_dir(LOCAL_ROOT / "src", "/root/src")
@@ -117,6 +138,57 @@ def smoke_test() -> dict:
 
     print(json.dumps(checks, indent=2, default=str), flush=True)
     return checks
+
+
+@app.function(cpu=4.0, memory=8192, timeout=180, **COMMON)
+def diagnose_vecenv(config_path: str, n_envs: int = 4, num_seconds: int = 500,
+                    use_libsumo: bool = True) -> dict:
+    """Short-timeout isolation test: single-env step, then vec-env step, each
+    with wall-clock timing. A short function timeout (180s) turns a hang into
+    a clean Modal timeout error instead of an open-ended stall."""
+    import os
+    import sys
+    import time
+    if not use_libsumo:
+        os.environ.pop("LIBSUMO_AS_TRACI", None)
+    sys.path.insert(0, "/root")
+    from src.config import RunConfig
+    from src.env_factory import make_env, make_vec_env
+
+    cfg = RunConfig.from_json(f"/root/{config_path}") if not config_path.startswith("/") else RunConfig.from_json(config_path)
+    cfg.num_seconds = num_seconds
+    result = {"use_libsumo": use_libsumo}
+
+    t0 = time.time()
+    env = make_env(cfg)
+    result["single_env_create_s"] = time.time() - t0
+    t0 = time.time()
+    env.reset()
+    result["single_env_reset_s"] = time.time() - t0
+    t0 = time.time()
+    for _ in range(10):
+        env.step(0)
+    result["single_env_10steps_s"] = time.time() - t0
+    env.close()
+    print(f"[diagnose] single-env OK: {result}", flush=True)
+
+    cfg.n_envs = n_envs
+    t0 = time.time()
+    venv = make_vec_env(cfg, "/tmp/diag_logs")
+    result["vec_env_create_s"] = time.time() - t0
+    print(f"[diagnose] vec env created in {result['vec_env_create_s']:.1f}s", flush=True)
+    t0 = time.time()
+    venv.reset()
+    result["vec_env_reset_s"] = time.time() - t0
+    print(f"[diagnose] vec env reset in {result['vec_env_reset_s']:.1f}s", flush=True)
+    t0 = time.time()
+    for i in range(10):
+        venv.step([0] * n_envs)
+        print(f"[diagnose] vec step {i} at {time.time()-t0:.1f}s", flush=True)
+    result["vec_env_10steps_s"] = time.time() - t0
+    venv.close()
+    print(f"[diagnose] vec-env OK: {result}", flush=True)
+    return result
 
 
 @app.function(**GPU_CONFIG)
