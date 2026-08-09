@@ -69,6 +69,14 @@ def _load_config(config_path: str, overrides: dict | None = None):
     return RunConfig.from_dict(data)
 
 
+def _parse_overrides(overrides_json: str) -> dict:
+    """CLI-exposed Modal functions can't take a `dict | None` parameter --
+    the CLI arg parser has no type for it. Every CLI-facing function takes a
+    JSON string instead; starmap() calls (used by sweep) pass real dicts
+    straight to _load_config and never go through this."""
+    return json.loads(overrides_json) if overrides_json else {}
+
+
 @app.function(**CPU_CONFIG)
 def smoke_test() -> dict:
     """Phase 2 exit criterion: prove SUMO runs and the Hub is writable before
@@ -85,8 +93,8 @@ def smoke_test() -> dict:
         "libsumo_as_traci": os.environ.get("LIBSUMO_AS_TRACI", "UNSET"),
     }
 
-    import libsumo  # noqa: F401  -- import must succeed or training is 8x slower
-    checks["libsumo_import"] = "ok"
+    import libsumo  # must succeed or training falls back to slow TraCI
+    checks["libsumo_import"] = f"ok ({libsumo.__name__})"
 
     import sumo_rl, stable_baselines3, torch
     checks["sumo_rl"] = sumo_rl.__version__ if hasattr(sumo_rl, "__version__") else "installed"
@@ -112,12 +120,12 @@ def smoke_test() -> dict:
 
 
 @app.function(**GPU_CONFIG)
-def train_remote(config_path: str, overrides: dict | None = None) -> dict:
+def train_remote(config_path: str, overrides_json: str = "") -> dict:
     import sys
     sys.path.insert(0, "/root")
     from src.train import run_training
 
-    cfg = _load_config(config_path, overrides)
+    cfg = _load_config(config_path, _parse_overrides(overrides_json))
     # /ckpts is the Modal Volume: survives container death, enables resume.
     result = run_training(cfg, work_dir="/ckpts")
     volume.commit()
@@ -125,13 +133,13 @@ def train_remote(config_path: str, overrides: dict | None = None) -> dict:
 
 
 @app.function(**CPU_CONFIG)
-def train_debug(config_path: str, overrides: dict | None = None) -> dict:
+def train_debug(config_path: str, overrides_json: str = "") -> dict:
     """Same code path, no GPU billed. Use for every short/debug run."""
     import sys
     sys.path.insert(0, "/root")
     from src.train import run_training
 
-    cfg = _load_config(config_path, overrides)
+    cfg = _load_config(config_path, _parse_overrides(overrides_json))
     cfg.device = "cpu"
     result = run_training(cfg, work_dir="/ckpts")
     volume.commit()
@@ -139,18 +147,19 @@ def train_debug(config_path: str, overrides: dict | None = None) -> dict:
 
 
 @app.function(**CPU_CONFIG)
-def evaluate_remote(config_path: str, model_path: str | None = None,
-                    controllers: list[str] | None = None, episodes: int = 10) -> dict:
+def evaluate_remote(config_path: str, model_path: str = "",
+                    controllers_csv: str = "fixed-time,max-pressure,rl-agent",
+                    episodes: int = 10) -> dict:
     """Evaluation is pure simulation -- CPU only, never burn A100 hours here."""
     import sys
     sys.path.insert(0, "/root")
     from src.evaluate import evaluate
 
     cfg = _load_config(config_path)
-    controllers = controllers or ["fixed-time", "max-pressure", "rl-agent"]
+    controllers = [c.strip() for c in controllers_csv.split(",") if c.strip()]
     if "rl-agent" in controllers and not model_path:
         model_path = f"/ckpts/models/{cfg.run_id}/best.zip"
-    df = evaluate(cfg, controllers, model_path, episodes, work_dir="/ckpts")
+    df = evaluate(cfg, controllers, model_path or None, episodes, work_dir="/ckpts")
     volume.commit()
     return df.groupby("controller")["mean_waiting_time"].mean().to_dict()
 
@@ -165,14 +174,8 @@ def sweep(config: str = "configs/ppo_sydney.json", seeds: str = "0,1,2",
         {"seed": s, **({"total_timesteps": timesteps} if timesteps else {})}
         for s in seed_list
     ]
-    args = [(config, o) for o in overrides]
+    args = [(config, json.dumps(o)) for o in overrides]
     print(f"launching {len(args)} runs of {config} on "
           f"{'CPU (debug)' if debug else 'A100'}: seeds {seed_list}", flush=True)
     for result in fn.starmap(args):
         print(json.dumps(result, indent=2), flush=True)
-
-
-@app.local_entrypoint()
-def main(config: str = "configs/dqn_smoke.json", debug: bool = True):
-    fn = train_debug if debug else train_remote
-    print(json.dumps(fn.remote(config), indent=2))
