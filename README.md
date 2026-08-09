@@ -84,6 +84,6 @@ back to exact code, network files and hyperparameters.
 - [x] Phase 1 — repo, secrets, skeleton
 - [x] Phase 2 — Modal image smoke test + resumable sanity run
 - [x] Phase 3 — Sydney intersection (George St / Broadway) imported, validated
-- [~] Phase 4 — baselines logged locally (fixed-time, max-pressure); DQN/PPO training not yet run
+- [~] Phase 4 — baselines logged locally; debug DQN run (30k steps, CPU) verified end-to-end on Modal incl. HF push; full multi-seed A100 training not yet run
 - [ ] Phase 5 — robustness eval, before/after video, dashboard
 - [ ] Phase 6 — corridor stretch goal
