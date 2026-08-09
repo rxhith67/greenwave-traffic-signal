@@ -229,17 +229,37 @@ def train_debug(config_path: str, overrides_json: str = "") -> dict:
 @app.function(**CPU_CONFIG)
 def evaluate_remote(config_path: str, model_path: str = "",
                     controllers_csv: str = "fixed-time,max-pressure,rl-agent",
-                    episodes: int = 10) -> dict:
-    """Evaluation is pure simulation -- CPU only, never burn A100 hours here."""
+                    episodes: int = 10, overrides_json: str = "",
+                    results_key: str = "") -> dict:
+    """Evaluation is pure simulation -- CPU only, never burn GPU hours here."""
     import sys
+    from pathlib import Path as _Path
     sys.path.insert(0, "/root")
     from src.evaluate import evaluate
+    from src.config import load_secrets, resolve_hf_repo
 
-    cfg = _load_config(config_path)
+    cfg = _load_config(config_path, _parse_overrides(overrides_json))
     controllers = [c.strip() for c in controllers_csv.split(",") if c.strip()]
-    if "rl-agent" in controllers and not model_path:
-        model_path = f"/ckpts/models/{cfg.run_id}/best.zip"
-    df = evaluate(cfg, controllers, model_path or None, episodes, work_dir="/ckpts")
+
+    if "rl-agent" in controllers:
+        if not model_path:
+            model_path = f"/ckpts/models/{cfg.run_id}/best.zip"
+        # The Volume is the fast path, but it is disposable -- fall back to the
+        # durable copy on the Hub so evaluation never depends on Volume state.
+        if not _Path(model_path).exists():
+            load_secrets()
+            print(f"[eval] {model_path} not on the Volume; pulling from HF", flush=True)
+            from huggingface_hub import hf_hub_download
+            import os
+            model_path = hf_hub_download(
+                repo_id=resolve_hf_repo(cfg),
+                filename=f"models/{cfg.run_id}/best.zip",
+                local_dir="/tmp/hf_models",
+                token=os.environ.get("HF_TOKEN"),
+            )
+
+    df = evaluate(cfg, controllers, model_path or None, episodes,
+                  work_dir="/ckpts", results_key=results_key or None)
     volume.commit()
     return df.groupby("controller")["mean_waiting_time"].mean().to_dict()
 
@@ -271,3 +291,45 @@ def sweep(config: str = "configs/ppo_sydney.json", seeds: str = "0,1,2",
     print("All calls spawned and detached. Check progress with "
           "`modal app list` / `modal app logs <app-id>` -- this local "
           "process exiting now does not affect them.", flush=True)
+
+
+@app.local_entrypoint()
+def eval_all(seeds: str = "0,1,2", episodes: int = 10,
+             algos: str = "ppo,dqn", scenario_config: str = "configs/ppo_sydney.json"):
+    """Fan the whole Phase 4 comparison out in parallel, one job per cell.
+
+    Two things keep this cheap. First, fixed-time and max-pressure do not
+    depend on any trained model, so they are measured ONCE under their own
+    results key instead of being re-run for every model (which would repeat
+    identical work 6x). Second, every cell is spawned rather than run in
+    sequence: ~10 min of wall clock instead of ~3 h.
+
+    scenario_config only supplies the environment (net/routes/episode length)
+    for the two baselines -- it is identical across all runs.
+    """
+    seed_list = [int(s) for s in seeds.split(",")]
+    algo_list = [a.strip().lower() for a in algos.split(",") if a.strip()]
+
+    spawned = []
+    for controller in ("fixed-time", "max-pressure"):
+        call = evaluate_remote.spawn(
+            scenario_config, "", controller, episodes, "",
+            f"baseline-{controller}",
+        )
+        spawned.append((f"baseline/{controller}", call.object_id))
+
+    for algo in algo_list:
+        cfg_path = f"configs/{algo}_sydney.json"
+        for seed in seed_list:
+            call = evaluate_remote.spawn(
+                cfg_path, "", "rl-agent", episodes,
+                json.dumps({"seed": seed}), "",
+            )
+            spawned.append((f"{algo}/seed{seed}", call.object_id))
+
+    print(f"spawned {len(spawned)} evaluation jobs "
+          f"({episodes} episodes each, all in parallel):", flush=True)
+    for label, call_id in spawned:
+        print(f"  {label:24s} call_id={call_id}", flush=True)
+    print("\nResults land on the Hub under results/. Collect them with "
+          "`python -m src.collect_results`.", flush=True)

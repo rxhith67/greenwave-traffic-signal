@@ -62,7 +62,14 @@ def run_episode(cfg: RunConfig, controller, seed_offset: int) -> dict:
 
 
 def evaluate(cfg: RunConfig, controller_names: list[str], model_path: str | None,
-             n_episodes: int, work_dir: str | Path = "outputs") -> pd.DataFrame:
+             n_episodes: int, work_dir: str | Path = "outputs",
+             results_key: str | None = None) -> pd.DataFrame:
+    """results_key names the results/<key>/ folder, defaulting to cfg.run_id.
+
+    Override it when several evaluation jobs share one config but must not
+    overwrite each other -- e.g. the model-independent baselines are measured
+    once under their own key rather than re-run for every trained model.
+    """
     load_secrets()
     model = None
     if "rl-agent" in controller_names:
@@ -87,7 +94,8 @@ def evaluate(cfg: RunConfig, controller_names: list[str], model_path: str | None
     df["run_id"] = cfg.run_id
     df["scenario"] = cfg.scenario
 
-    out_dir = Path(work_dir) / "results" / cfg.run_id
+    key = results_key or cfg.run_id
+    out_dir = Path(work_dir) / "results" / key
     out_dir.mkdir(parents=True, exist_ok=True)
     csv_path = out_dir / "eval.csv"
     df.to_csv(csv_path, index=False)
@@ -102,8 +110,8 @@ def evaluate(cfg: RunConfig, controller_names: list[str], model_path: str | None
     if cfg.push_to_hf:
         try:
             repo_id = hf_utils.ensure_repo(resolve_hf_repo(cfg))
-            hf_utils.upload_dir(repo_id, out_dir, f"results/{cfg.run_id}",
-                                f"eval results for {cfg.run_id}")
+            hf_utils.upload_dir(repo_id, out_dir, f"results/{key}",
+                                f"eval results for {key}")
         except Exception as exc:
             print(f"[eval] HF upload failed: {exc}", flush=True)
 
