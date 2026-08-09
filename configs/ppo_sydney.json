@@ -1,0 +1,20 @@
+{
+  "algo": "PPO",
+  "scenario": "sydney-peak",
+  "seed": 0,
+  "net_file": "envs/sydney/sydney.net.xml",
+  "route_file": "envs/sydney/peak.rou.xml",
+  "num_seconds": 20000,
+  "delta_time": 5,
+  "min_green": 5,
+  "max_green": 60,
+  "reward_fn": "diff-waiting-time",
+  "total_timesteps": 1000000,
+  "n_envs": 16,
+  "device": "cuda",
+  "learning_rate": 0.0003,
+  "batch_size": 4096,
+  "n_steps": 512,
+  "net_arch": [256, 256],
+  "checkpoint_every_steps": 50000
+}

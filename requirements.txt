@@ -1,0 +1,9 @@
+sumo-rl==1.4.5
+stable-baselines3[extra]==2.9.0
+gymnasium>=1.0,<2.0
+torch>=2.4
+huggingface_hub>=0.26
+python-dotenv>=1.0
+pandas>=2.0
+numpy>=1.26
+tensorboard>=2.16

@@ -1,0 +1,14 @@
+{
+  "algo": "DQN",
+  "scenario": "smoke",
+  "seed": 0,
+  "net_file": "sumo-rl:single-intersection",
+  "route_file": "sumo-rl:single-intersection",
+  "num_seconds": 3000,
+  "total_timesteps": 20000,
+  "n_envs": 2,
+  "device": "cpu",
+  "checkpoint_every_steps": 5000,
+  "learning_starts": 500,
+  "buffer_size": 20000
+}
