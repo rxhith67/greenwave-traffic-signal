@@ -64,19 +64,18 @@ def make_env(cfg: RunConfig, *, use_gui: bool = False, out_csv: str | None = Non
     window opens, TraCI steps the whole episode as fast as the CPU allows,
     and the window closes again in a couple of seconds -- technically a
     successful run, useless as a demo.
+
+    Only --delay goes here. sumo-rl appends its own "--start --quit-on-end"
+    after additional_sumo_cmd whenever use_gui is set, and SUMO rejects a
+    duplicated option, so passing either of those ourselves kills the server
+    at startup ("TraCI server already finished") rather than erroring
+    visibly. The window therefore closes when the episode ends -- control the
+    demo length with the episode length instead.
     """
     check_sumo_home()
     from sumo_rl import SumoEnvironment
 
-    extra = None
-    if use_gui:
-        # --start begins immediately instead of waiting on the play button;
-        # --quit-on-end false leaves the window up at the end so the final
-        # state stays on screen for the audience.
-        args = ["--start", "--quit-on-end", "false"]
-        if gui_delay_ms:
-            args += ["--delay", str(gui_delay_ms)]
-        extra = " ".join(args)
+    extra = f"--delay {gui_delay_ms}" if (use_gui and gui_delay_ms) else None
 
     return SumoEnvironment(
         net_file=resolve_path(cfg.net_file, "net"),
