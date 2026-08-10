@@ -37,11 +37,20 @@ The network produces a small number of real collisions (**8 per 1800 vehicles
 at normal density; 27 at `--scale 2`**), all on the internal lanes of the
 signalised junction.
 
-Cause: `--junctions.join --junctions.join-dist 25` merged several OSM nodes
-into one oversized junction with long internal lanes. Vehicles stop *inside*
-the junction box and following vehicles run into them. The traffic-light
-program is NOT at fault -- conflicting movements never share a green phase
-(verified against the phase states and the junction's foe matrix).
+**Cause (measured, after one wrong guess).** The first explanation here blamed
+`--junctions.join-dist 25` for creating an oversized junction. That was tested
+and is wrong: rebuilding with no junction joining at all still produced 5
+collisions/hr, and `--junctions.join-dist 10` also gave 5.
+
+What the collisions actually are: pairs of vehicles on *crossing paths inside
+the junction* (e.g. both reported on `:1810704590_0_0` / `:1810704590_4_3`,
+`stage=move`). Two connections leaving the same approach have internal paths
+that intersect geometrically, because the lane-to-turn assignments inferred
+from OSM don't match the real lane markings. SUMO treats connections from a
+shared approach as non-conflicting, so nothing stops them.
+
+The traffic-light program is NOT at fault -- conflicting movements never share
+a green phase (verified against the phase states and the junction foe matrix).
 
 **This was originally reported as "collisions=0", which was wrong.** SUMO does
 not check collisions on junction-internal lanes unless explicitly asked, so
@@ -60,8 +69,24 @@ hour of traffic, colliding-vehicle-steps were: fixed-time 4, max-pressure 2,
 safest of the three. The defect affects the shared environment, not the
 comparison. It is still worth disclosing in the report.
 
-Fix if time allows: re-import with a smaller `--junctions.join-dist` (or no
-join at all) and re-validate with the command above.
+**Verified remedy, deliberately not applied.** Re-importing with
+`--no-internal-links true` gives **0 collisions/hr** (tested). It removes the
+junction's internal lanes so vehicles cross instantly instead of traversing
+the box, which makes the collisions impossible by construction. Not applied
+because:
+
+- it is a *simplification*, not more realism -- it trades rare collisions for
+  no junction-traversal dynamics at all;
+- it changes the environment, so all 6 trained models and every evaluation
+  result would have to be regenerated (~2-3 h);
+- the defect is shared by all controllers and the RL agent already causes
+  none of the collisions on the current network.
+
+To apply it later, add `--no-internal-links true` to the netconvert call in
+`build_network.sh`, then retrain and re-evaluate from scratch.
+
+Fixing it *properly* (rather than by simplification) means correcting the
+lane-to-turn connections in `netedit` so the internal paths stop crossing.
 
 If a different real intersection is ever needed, re-run
 `envs/sydney/build_network.sh` after editing the Overpass bounding box and the
