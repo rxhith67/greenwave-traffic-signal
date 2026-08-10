@@ -251,9 +251,15 @@ def evaluate_remote(config_path: str, model_path: str = "",
             print(f"[eval] {model_path} not on the Volume; pulling from HF", flush=True)
             from huggingface_hub import hf_hub_download
             import os
+            # Derive the model's own run_id from its path, NOT from cfg.run_id:
+            # robustness evaluation deliberately runs peak-trained models against
+            # the random-turn-ratio routes, so cfg.run_id names a run that was
+            # never trained and would 404 here.
+            parts = _Path(model_path).parts
+            model_run_id = parts[-2] if len(parts) >= 2 else cfg.run_id
             model_path = hf_hub_download(
                 repo_id=resolve_hf_repo(cfg),
-                filename=f"models/{cfg.run_id}/best.zip",
+                filename=f"models/{model_run_id}/best.zip",
                 local_dir="/tmp/hf_models",
                 token=os.environ.get("HF_TOKEN"),
             )
@@ -333,3 +339,48 @@ def eval_all(seeds: str = "0,1,2", episodes: int = 10,
         print(f"  {label:24s} call_id={call_id}", flush=True)
     print("\nResults land on the Hub under results/. Collect them with "
           "`python -m src.collect_results`.", flush=True)
+
+
+@app.local_entrypoint()
+def eval_robustness(seeds: str = "0,1,2", episodes: int = 10,
+                    algos: str = "ppo,dqn", train_date: str = "2026-08-09"):
+    """Phase 5: do the peak-trained policies survive traffic they never saw?
+
+    Every agent here was trained on peak.rou.xml and is evaluated on
+    random.rou.xml (different seed and a wider fringe-factor, so the turning
+    ratios shift). This is the headline generalisation claim, so the models
+    are deliberately NOT retrained -- the exact peak-trained best.zip is
+    loaded by explicit path while the env config supplies the unseen routes.
+
+    Baselines are re-measured on the random routes too: comparing an agent on
+    random traffic against a baseline on peak traffic would be meaningless.
+    """
+    seed_list = [int(s) for s in seeds.split(",")]
+    algo_list = [a.strip().lower() for a in algos.split(",") if a.strip()]
+
+    spawned = []
+    for controller in ("fixed-time", "max-pressure"):
+        call = evaluate_remote.spawn(
+            "configs/ppo_sydney_random.json", "", controller, episodes, "",
+            f"robustness-baseline-{controller}",
+        )
+        spawned.append((f"baseline/{controller}", call.object_id))
+
+    for algo in algo_list:
+        for seed in seed_list:
+            trained_run_id = f"{algo}-sydney-peak-seed{seed}-{train_date}"
+            call = evaluate_remote.spawn(
+                f"configs/{algo}_sydney_random.json",
+                f"/ckpts/models/{trained_run_id}/best.zip",
+                "rl-agent", episodes,
+                json.dumps({"seed": seed}),
+                f"robustness-{algo}-seed{seed}",
+            )
+            spawned.append((f"{algo}/seed{seed}", call.object_id))
+
+    print(f"spawned {len(spawned)} robustness jobs on unseen random-turn-ratio "
+          f"routes ({episodes} episodes each):", flush=True)
+    for label, call_id in spawned:
+        print(f"  {label:24s} call_id={call_id}", flush=True)
+    print("\nCollect with `python -m src.collect_results --scenario sydney-random`.",
+          flush=True)

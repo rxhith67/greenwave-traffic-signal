@@ -45,12 +45,28 @@ def label(row) -> str:
 
 
 def main() -> None:
+    import argparse
+
+    p = argparse.ArgumentParser(description="Pool evaluation results from the Hub")
+    p.add_argument("--scenario", default="sydney-peak",
+                   help="which scenario's results to report "
+                        "(sydney-peak = Phase 4, sydney-random = Phase 5 robustness)")
+    args = p.parse_args()
+
     load_secrets()
     repo_id = os.environ.get("GREENWAVE_HF_REPO")
     if not repo_id:
         raise SystemExit("Set GREENWAVE_HF_REPO in .env")
 
     df = load_all(repo_id)
+    # Scenario must partition the table: a baseline measured on peak traffic is
+    # not a valid comparator for an agent measured on random-turn-ratio traffic.
+    available = sorted(df["scenario"].dropna().unique())
+    df = df[df["scenario"] == args.scenario]
+    if df.empty:
+        raise SystemExit(f"No results for scenario '{args.scenario}'. "
+                         f"Available: {available}")
+    print(f"scenario: {args.scenario}")
     df["label"] = df.apply(label, axis=1)
 
     per_run = df.groupby("label")[METRICS].agg(["mean", "std"]).round(3)
