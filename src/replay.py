@@ -47,7 +47,10 @@ def resolve_model(spec: str, cfg: RunConfig) -> str:
 
 
 def replay(cfg: RunConfig, controller_name: str, model_path: str | None,
-           use_gui: bool, seed_offset: int, out_dir: str | Path) -> pd.DataFrame:
+           use_gui: bool, seed_offset: int, out_dir: str | Path,
+           gui_delay_ms: int = 60, step_pause_s: float = 0.0) -> pd.DataFrame:
+    import time
+
     from .env_factory import make_env
 
     model = None
@@ -60,7 +63,8 @@ def replay(cfg: RunConfig, controller_name: str, model_path: str | None,
 
     controller = baselines.build(controller_name, model=model)
     env = make_env(cfg, use_gui=use_gui, fixed_ts=controller.needs_fixed_ts,
-                   seed_offset=seed_offset)
+                   seed_offset=seed_offset,
+                   gui_delay_ms=gui_delay_ms if use_gui else None)
 
     rows = []
     try:
@@ -71,6 +75,12 @@ def replay(cfg: RunConfig, controller_name: str, model_path: str | None,
             action = controller.act(obs, env)
             obs, _reward, terminated, truncated, info = env.step(action)
             done = terminated or truncated
+            # TraCI, not sumo-gui, owns the clock here: every env.step drives
+            # the simulation forward immediately, so --delay alone can still
+            # race. Throttling the agent loop is what actually makes the
+            # window watchable.
+            if step_pause_s:
+                time.sleep(step_pause_s)
             rows.append({
                 "step": step,
                 "sim_time": step * cfg.delta_time,
@@ -107,12 +117,19 @@ def main() -> None:
     p.add_argument("--seconds", type=int, help="override episode length for a shorter clip")
     p.add_argument("--seed-offset", type=int, default=DEMO_SEED_OFFSET)
     p.add_argument("--out-dir", default="outputs/replay")
+    p.add_argument("--gui-delay", type=int, default=60,
+                   help="sumo-gui per-step delay in ms (GUI only)")
+    p.add_argument("--pause", type=float, default=0.12,
+                   help="seconds to pause per agent decision so the GUI is "
+                        "watchable; 0 runs flat out (GUI only)")
     args = p.parse_args()
 
     cfg = RunConfig.from_json(args.config)
     if args.seconds:
         cfg.num_seconds = args.seconds
-    replay(cfg, args.controller, args.model, args.gui, args.seed_offset, args.out_dir)
+    replay(cfg, args.controller, args.model, args.gui, args.seed_offset,
+           args.out_dir, gui_delay_ms=args.gui_delay,
+           step_pause_s=args.pause if args.gui else 0.0)
 
 
 if __name__ == "__main__":

@@ -53,14 +53,30 @@ def check_sumo_home() -> str:
 
 
 def make_env(cfg: RunConfig, *, use_gui: bool = False, out_csv: str | None = None,
-             fixed_ts: bool = False, seed_offset: int = 0):
+             fixed_ts: bool = False, seed_offset: int = 0,
+             gui_delay_ms: int | None = None):
     """Return a single-agent Gymnasium SumoEnvironment.
 
     fixed_ts=True runs SUMO's built-in fixed-time program -- that is the
     baseline controller, not a learned one.
+
+    gui_delay_ms paces sumo-gui for a human watching it. Without this the
+    window opens, TraCI steps the whole episode as fast as the CPU allows,
+    and the window closes again in a couple of seconds -- technically a
+    successful run, useless as a demo.
     """
     check_sumo_home()
     from sumo_rl import SumoEnvironment
+
+    extra = None
+    if use_gui:
+        # --start begins immediately instead of waiting on the play button;
+        # --quit-on-end false leaves the window up at the end so the final
+        # state stays on screen for the audience.
+        args = ["--start", "--quit-on-end", "false"]
+        if gui_delay_ms:
+            args += ["--delay", str(gui_delay_ms)]
+        extra = " ".join(args)
 
     return SumoEnvironment(
         net_file=resolve_path(cfg.net_file, "net"),
@@ -77,6 +93,7 @@ def make_env(cfg: RunConfig, *, use_gui: bool = False, out_csv: str | None = Non
         fixed_ts=fixed_ts,
         sumo_seed=cfg.seed + seed_offset,
         sumo_warnings=False,
+        additional_sumo_cmd=extra,
     )
 
 
