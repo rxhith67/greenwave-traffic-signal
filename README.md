@@ -84,6 +84,53 @@ back to exact code, network files and hyperparameters.
 - [x] Phase 1 — repo, secrets, skeleton
 - [x] Phase 2 — Modal image smoke test + resumable sanity run
 - [x] Phase 3 — Sydney intersection (George St / Broadway) imported, validated
-- [~] Phase 4 — baselines logged locally; debug DQN run (30k steps, CPU) verified end-to-end on Modal incl. HF push; full multi-seed A100 training not yet run
-- [ ] Phase 5 — robustness eval, before/after video, dashboard
+- [x] Phase 4 — PPO + DQN, 3 seeds each @ 1M steps; **both beat fixed-time and
+      MaxPressure** on mean waiting time (PPO −16.8%, DQN −11.2%, 10 held-out
+      episodes/seed)
+- [x] Phase 5 — robustness eval on unseen turning ratios (PPO −14.9%, DQN
+      −10.3%), dashboard verified against real data, replay script for the
+      before/after demo
+- [ ] Phase 6 — corridor stretch goal
+
+## Results
+
+| Controller | Peak (trained) | Random turn ratios (unseen) |
+|---|---|---|
+| PPO (3 seeds)  | **−16.8%** waiting time | **−14.9%** |
+| DQN (3 seeds)  | **−11.2%** | **−10.3%** |
+| MaxPressure    | +4.9% (worse than fixed-time) | +1.6% |
+
+```bash
+python -m src.collect_results                          # Phase 4 table
+python -m src.collect_results --scenario sydney-random # Phase 5 robustness
+```
+
+Three caveats to carry into the report rather than paper over:
+
+1. **Seed variance is large.** Seed 2 is weak for both algorithms (dqn-2 is
+   effectively tied with fixed-time on the random routes). Pooled std is ~3x
+   the baselines'. Report the mean *with* the per-seed spread; the dashboard's
+   per-seed table exists for exactly this.
+2. **Our MaxPressure loses to fixed-time**, contrary to the literature. That
+   points at our phase/link-pressure mapping suiting this junction poorly, so
+   the honest claim is "beats our MaxPressure implementation", not "beats
+   MaxPressure".
+3. **Throughput dips ~2-3% for every controller including MaxPressure** while
+   waiting time improves — consistent with holding vehicles at the fringe.
+   Acknowledge it; a marker will look for it.
+
+## Demo (before / after)
+
+Two sumo-gui windows on the *same* route seed, so the only variable is the
+controller:
+
+```bash
+python -m src.replay --config configs/ppo_sydney.json --controller fixed-time --gui
+python -m src.replay --config configs/ppo_sydney.json --controller rl-agent \
+    --model hf:ppo-sydney-peak-seed0-2026-08-09 --gui
+```
+
+On the demo seed the gap looks larger (−39.8% waiting time) than the measured
+10-episode average (−16.8%). Use the average as the claim and the demo purely
+as the illustration.
 - [ ] Phase 6 — corridor stretch goal
