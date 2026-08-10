@@ -52,9 +52,44 @@ def check_sumo_home() -> str:
     return home
 
 
+def tls_junction_xy(net_path: str) -> tuple[float, float] | None:
+    """Coordinates of the signalised junction, for centring the GUI camera."""
+    import xml.etree.ElementTree as ET
+    try:
+        for j in ET.parse(net_path).getroot().iter("junction"):
+            if j.get("type") == "traffic_light":
+                return float(j.get("x")), float(j.get("y"))
+    except Exception:
+        pass
+    return None
+
+
+def write_gui_settings(path: str | Path, center: tuple[float, float] | None,
+                       zoom: int = 900) -> str:
+    """Minimal viewsettings file that zooms the camera onto the intersection.
+
+    Without it sumo-gui opens showing the whole imported map, where the
+    queues at the junction are a few pixels tall and the demo reads as
+    "two identical grey rectangles".
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    viewport = ""
+    if center:
+        viewport = f'    <viewport zoom="{zoom}" x="{center[0]:.2f}" y="{center[1]:.2f}"/>\n'
+    path.write_text('<viewsettings>\n'
+                    '    <scheme name="real world"/>\n'
+                    f'{viewport}'
+                    '</viewsettings>\n')
+    return str(path)
+
+
 def make_env(cfg: RunConfig, *, use_gui: bool = False, out_csv: str | None = None,
              fixed_ts: bool = False, seed_offset: int = 0,
-             gui_delay_ms: int | None = None):
+             gui_delay_ms: int | None = None,
+             gui_window_pos: str | None = None,
+             gui_window_size: str | None = None,
+             gui_settings_file: str | None = None):
     """Return a single-agent Gymnasium SumoEnvironment.
 
     fixed_ts=True runs SUMO's built-in fixed-time program -- that is the
@@ -75,7 +110,21 @@ def make_env(cfg: RunConfig, *, use_gui: bool = False, out_csv: str | None = Non
     check_sumo_home()
     from sumo_rl import SumoEnvironment
 
-    extra = f"--delay {gui_delay_ms}" if (use_gui and gui_delay_ms) else None
+    extra = None
+    if use_gui:
+        args = []
+        if gui_delay_ms:
+            args += ["--delay", str(gui_delay_ms)]
+        # Deterministic placement is what makes a side-by-side demo readable:
+        # two sumo-gui windows are otherwise pixel-identical, so "which one is
+        # the agent?" has no answer except launch order.
+        if gui_window_pos:
+            args += ["--window-pos", gui_window_pos]
+        if gui_window_size:
+            args += ["--window-size", gui_window_size]
+        if gui_settings_file:
+            args += ["--gui-settings-file", gui_settings_file]
+        extra = " ".join(args) or None
 
     return SumoEnvironment(
         net_file=resolve_path(cfg.net_file, "net"),
