@@ -44,6 +44,36 @@ def label(row) -> str:
     return run_id.split("-")[0] + "-" + run_id.split("seed")[-1][:1] if "seed" in run_id else "rl-agent"
 
 
+def annotate(df: pd.DataFrame) -> pd.DataFrame:
+    """Add the label (per-seed) and group (pooled across seeds) columns.
+
+    Shared by the CLI report and the dashboard so both always agree; the two
+    drifting apart is exactly how a demo ends up contradicting the report.
+    """
+    df = df.copy()
+    df["label"] = df.apply(label, axis=1)
+    df["group"] = df["label"].str.replace(r"-\d$", "", regex=True)
+    return df
+
+
+def scenarios(df: pd.DataFrame) -> list[str]:
+    return sorted(df["scenario"].dropna().unique())
+
+
+def deltas_vs_fixed_time(df: pd.DataFrame) -> pd.DataFrame:
+    """Percent change vs fixed-time per group, with a 'better?' flag per metric."""
+    means = df.groupby("group")[METRICS].mean()
+    if "fixed-time" not in means.index:
+        return pd.DataFrame()
+    base = means.loc["fixed-time"]
+    rows = {}
+    for group in means.index:
+        if group == "fixed-time":
+            continue
+        rows[group] = {m: (means.loc[group, m] - base[m]) / base[m] * 100 for m in METRICS}
+    return pd.DataFrame(rows).T.round(1)
+
+
 def main() -> None:
     import argparse
 
@@ -61,20 +91,18 @@ def main() -> None:
     df = load_all(repo_id)
     # Scenario must partition the table: a baseline measured on peak traffic is
     # not a valid comparator for an agent measured on random-turn-ratio traffic.
-    available = sorted(df["scenario"].dropna().unique())
-    df = df[df["scenario"] == args.scenario]
+    available = scenarios(df)
+    df = annotate(df[df["scenario"] == args.scenario])
     if df.empty:
         raise SystemExit(f"No results for scenario '{args.scenario}'. "
                          f"Available: {available}")
     print(f"scenario: {args.scenario}")
-    df["label"] = df.apply(label, axis=1)
 
     per_run = df.groupby("label")[METRICS].agg(["mean", "std"]).round(3)
     print("\n=== Per-controller / per-seed (10 held-out episodes each) ===")
     print(per_run.to_string())
 
     # Algorithm-level: pool an algorithm's seeds so "across 3 seeds" is one number.
-    df["group"] = df["label"].str.replace(r"-\d$", "", regex=True)
     pooled = df.groupby("group")[METRICS].agg(["mean", "std"]).round(3)
     print("\n=== Pooled across seeds ===")
     print(pooled.to_string())
