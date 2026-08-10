@@ -27,11 +27,41 @@ First OSM extract (bounding box around the whole Railway Square hub) produced
 a tight ~120m box around the exact George St/Broadway junction nodes
 (`1810704590`, `1810704591` from Overpass) instead: 32 edges, 1 `tlLogic`.
 
-**Validation (Phase 3 exit criterion, met):** fixed-time plan run for one full
-simulated hour (peak demand, `time-to-teleport=300`) completed with
-`teleports total="0"`, `collisions="0"`. All 200 vehicles in a 10-minute smoke
-run and 1800/1820 vehicles in the 1-hour peak check inserted and cleared with
-no gridlock.
+**Validation:** fixed-time plan run for one full simulated hour (peak demand,
+`time-to-teleport=300`) completes with `teleports total="0"` and no gridlock:
+1800/1820 vehicles inserted and cleared.
+
+### Known defect: junction-internal collisions
+
+The network produces a small number of real collisions (**8 per 1800 vehicles
+at normal density; 27 at `--scale 2`**), all on the internal lanes of the
+signalised junction.
+
+Cause: `--junctions.join --junctions.join-dist 25` merged several OSM nodes
+into one oversized junction with long internal lanes. Vehicles stop *inside*
+the junction box and following vehicles run into them. The traffic-light
+program is NOT at fault -- conflicting movements never share a green phase
+(verified against the phase states and the junction's foe matrix).
+
+**This was originally reported as "collisions=0", which was wrong.** SUMO does
+not check collisions on junction-internal lanes unless explicitly asked, so
+the default statistics report zero on a network that is producing them.
+Always validate with:
+
+```bash
+sumo -n sydney.net.xml -r peak.rou.xml -e 3600 \
+     --collision.check-junctions true --collision.action warn \
+     --statistic-output stats.xml
+```
+
+**Does it invalidate the results?** No -- measured per controller over the same
+hour of traffic, colliding-vehicle-steps were: fixed-time 4, max-pressure 2,
+**RL agent 0**. The agent is not exploiting the defect to win; it is the
+safest of the three. The defect affects the shared environment, not the
+comparison. It is still worth disclosing in the report.
+
+Fix if time allows: re-import with a smaller `--junctions.join-dist` (or no
+join at all) and re-validate with the command above.
 
 If a different real intersection is ever needed, re-run
 `envs/sydney/build_network.sh` after editing the Overpass bounding box and the

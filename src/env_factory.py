@@ -89,7 +89,9 @@ def make_env(cfg: RunConfig, *, use_gui: bool = False, out_csv: str | None = Non
              gui_delay_ms: int | None = None,
              gui_window_pos: str | None = None,
              gui_window_size: str | None = None,
-             gui_settings_file: str | None = None):
+             gui_settings_file: str | None = None,
+             traffic_scale: float | None = None,
+             check_junction_collisions: bool = False):
     """Return a single-agent Gymnasium SumoEnvironment.
 
     fixed_ts=True runs SUMO's built-in fixed-time program -- that is the
@@ -111,8 +113,21 @@ def make_env(cfg: RunConfig, *, use_gui: bool = False, out_csv: str | None = Non
     from sumo_rl import SumoEnvironment
 
     extra = None
+    args = []
+    # Demand multiplier. At the routes' native density the junction barely
+    # queues, so both controllers look identical on screen even though the
+    # measured gap is real. Scaling up makes the fixed timer visibly back up.
+    # Presentation only -- reported numbers always use unscaled demand.
+    if traffic_scale and traffic_scale != 1.0:
+        args += ["--scale", str(traffic_scale)]
+    # SUMO does NOT check collisions on a junction's internal lanes unless
+    # asked. Default output therefore reports collisions=0 on a network that
+    # is in fact producing them -- which is exactly how the Phase 3
+    # validation here passed a network with a defect in it.
+    if check_junction_collisions:
+        args += ["--collision.check-junctions", "true",
+                 "--collision.action", "warn"]
     if use_gui:
-        args = []
         if gui_delay_ms:
             args += ["--delay", str(gui_delay_ms)]
         # Deterministic placement is what makes a side-by-side demo readable:
@@ -124,7 +139,9 @@ def make_env(cfg: RunConfig, *, use_gui: bool = False, out_csv: str | None = Non
             args += ["--window-size", gui_window_size]
         if gui_settings_file:
             args += ["--gui-settings-file", gui_settings_file]
-        extra = " ".join(args) or None
+    # Outside the use_gui block on purpose: --scale must also apply headless,
+    # otherwise a scaled GUI demo and a scaled measurement would disagree.
+    extra = " ".join(args) or None
 
     return SumoEnvironment(
         net_file=resolve_path(cfg.net_file, "net"),

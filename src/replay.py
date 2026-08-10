@@ -49,7 +49,8 @@ def resolve_model(spec: str, cfg: RunConfig) -> str:
 def replay(cfg: RunConfig, controller_name: str, model_path: str | None,
            use_gui: bool, seed_offset: int, out_dir: str | Path,
            gui_delay_ms: int = 60, step_pause_s: float = 0.0,
-           side: str | None = None, screen: str = "1536x864") -> pd.DataFrame:
+           side: str | None = None, screen: str = "1536x864",
+           traffic_scale: float = 1.0) -> pd.DataFrame:
     import time
 
     from .env_factory import (make_env, resolve_path, tls_junction_xy,
@@ -82,7 +83,8 @@ def replay(cfg: RunConfig, controller_name: str, model_path: str | None,
                    seed_offset=seed_offset,
                    gui_delay_ms=gui_delay_ms if use_gui else None,
                    gui_window_pos=win_pos, gui_window_size=win_size,
-                   gui_settings_file=settings_file)
+                   gui_settings_file=settings_file,
+                   traffic_scale=traffic_scale)
 
     if use_gui and side:
         print(f"[replay] {controller.name} -> {side.upper()} half of the screen",
@@ -148,6 +150,10 @@ def main() -> None:
                    help="pin the window to one half of the screen, so a "
                         "side-by-side demo is self-labelling")
     p.add_argument("--screen", default="1536x864", help="screen size, WxH")
+    p.add_argument("--traffic-scale", type=float, default=1.0,
+                   help="multiply traffic demand. >1 makes queues form so the "
+                        "before/after gap is visible on screen. Presentation "
+                        "aid only -- reported results use scale 1.")
     args = p.parse_args()
 
     cfg = RunConfig.from_json(args.config)
@@ -156,7 +162,8 @@ def main() -> None:
     replay(cfg, args.controller, args.model, args.gui, args.seed_offset,
            args.out_dir, gui_delay_ms=args.gui_delay,
            step_pause_s=args.pause if args.gui else 0.0,
-           side=args.side, screen=args.screen)
+           side=args.side, screen=args.screen,
+           traffic_scale=args.traffic_scale)
 
 
 if __name__ == "__main__":
